@@ -78,26 +78,6 @@ func (s *KanbanNotificationService) getBoardTitle(ctx context.Context, boardID i
 	return board.Title
 }
 
-// getBoardTitleForCard resolves the board title for a card by walking
-// card -> column -> board. Used as a fallback when boardID is not directly available.
-func (s *KanbanNotificationService) getBoardTitleForCard(ctx context.Context, cardID int64) string {
-	if cardID == 0 || s.cardRepo == nil || s.columnRepo == nil {
-		return ""
-	}
-
-	card, err := s.cardRepo.GetCard(ctx, cardID)
-	if err != nil || card == nil {
-		return ""
-	}
-
-	column, err := s.columnRepo.GetColumn(ctx, card.ColumnID)
-	if err != nil || column == nil {
-		return ""
-	}
-
-	return s.getBoardTitle(ctx, column.BoardID)
-}
-
 // resolveBoardID returns the best available boardID.
 // Prefers the explicitly passed boardID, otherwise resolves it from the card.
 func (s *KanbanNotificationService) resolveBoardID(ctx context.Context, boardID, cardID int64) int64 {
