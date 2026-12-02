@@ -68,13 +68,6 @@ func historyOwnerCardID(c *model.Card) int64 {
 	return c.ID
 }
 
-func errIfChildCard(c *model.Card) error {
-	if c != nil && c.ParentID != nil {
-		return apperr.New(apperr.CodeValidation, "operation not allowed on child card")
-	}
-	return nil
-}
-
 func NewCardService(
 	repo repository.CardRepositoryInterface,
 	permSvc *PermissionService,
@@ -1536,13 +1529,6 @@ func uniqueUserIDs(ids []int64) []int64 {
 		}
 	}
 	return result
-}
-
-func stringPtrValue(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
 }
 
 func normalizeCardPriority(priority *string) *string {

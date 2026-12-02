@@ -328,11 +328,6 @@ func parseUndoPos(s string) (float64, bool) {
 	return pos, err == nil
 }
 
-func parseUndoID(s string) (int64, bool) {
-	id, err := strconv.ParseInt(s, 10, 64)
-	return id, err == nil && id != 0
-}
-
 func restoreCardAssignee(ctx context.Context, q *dbgen.Queries, cardID int64, before string) error {
 	if err := q.ClearCardAssignees(ctx, cardID); err != nil {
 		return err
