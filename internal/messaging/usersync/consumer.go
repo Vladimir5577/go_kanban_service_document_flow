@@ -160,7 +160,10 @@ func (c *Consumer) consume(ctx context.Context) error {
 			if !ok {
 				return errors.New("rabbitmq deliveries channel closed")
 			}
-			c.handleDelivery(ctx, delivery)
+			if ctx.Err() != nil {
+				return nil
+			}
+			settleDelivery(ctx, delivery, c.safeProcess(ctx, delivery))
 		}
 	}
 }
@@ -174,11 +177,11 @@ const (
 	temporaryInterval = 15 * time.Second
 )
 
-func (c *Consumer) handleDelivery(ctx context.Context, delivery amqp.Delivery) {
-	if err := c.safeProcess(ctx, delivery); err != nil {
-		// Requeue не делаем ни при какой ошибке: постоянные повтором не лечатся,
-		// а временные уже пережили минуту попыток. Именно бесконечный requeue
-		// когда-то и уронил сервис.
+func settleDelivery(ctx context.Context, delivery amqp.Delivery, err error) {
+	if err != nil {
+		if ctx.Err() != nil && !isPermanent(err) {
+			return
+		}
 		slog.Error("Событие синхронизации пользователя снято с очереди",
 			"routing_key", delivery.RoutingKey, "error", err)
 		if ackErr := delivery.Nack(false, false); ackErr != nil {
