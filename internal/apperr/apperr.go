@@ -45,6 +45,7 @@ const (
 	CodeDescriptionInvalidType      ErrorCode = "description_invalid_type"
 	CodeFileNotFoundOnDisk          ErrorCode = "file_not_found_on_disk"
 	CodeFileNotProvided             ErrorCode = "file_not_provided"
+	CodeStorageUnavailable          ErrorCode = "storage_unavailable"
 	CodeFilenameTooLong             ErrorCode = "filename_too_long"
 	CodeFolderNameRequired          ErrorCode = "folder_name_required"
 	CodeFolderNameTooLong           ErrorCode = "folder_name_too_long"

@@ -145,6 +145,8 @@ func statusForErrorCode(code apperr.ErrorCode) int {
 		return http.StatusBadRequest
 	case apperr.CodeProjectCreateFailed:
 		return http.StatusInternalServerError
+	case apperr.CodeStorageUnavailable:
+		return http.StatusBadGateway
 	default:
 		return http.StatusInternalServerError
 	}

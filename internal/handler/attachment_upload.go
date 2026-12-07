@@ -1,13 +1,16 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 
 	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
 
 	"go_kanban_service/internal/apperr"
 	"go_kanban_service/internal/config"
@@ -77,10 +80,18 @@ func discardUploadedFile(r *http.Request, minioSvc service.MinioServiceInterface
 func serveAttachmentFile(w http.ResponseWriter, r *http.Request, minioSvc service.MinioServiceInterface, cfg *config.Config, storageKey, filename, contentType string, inline bool) {
 	obj, err := minioSvc.GetObject(r.Context(), cfg.MinioBucket, storageKey)
 	if err != nil {
-		helper.WriteError(w, apperr.New(apperr.CodeFileNotFoundOnDisk, "file not found on disk"))
+		helper.WriteError(w, attachmentObjectError(err))
 		return
 	}
 	defer obj.Close()
+
+	// GetObject ленивый: нет объекта и обрыв MinIO видны только на Stat/Read.
+	// Stat до заголовков, иначе клиент получает 200 с пустым телом.
+	info, err := obj.Stat()
+	if err != nil {
+		helper.WriteError(w, attachmentObjectError(err))
+		return
+	}
 
 	if inline {
 		w.Header().Set("Content-Disposition", "inline")
@@ -88,5 +99,23 @@ func serveAttachmentFile(w http.ResponseWriter, r *http.Request, minioSvc servic
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
 	}
 	w.Header().Set("Content-Type", contentType)
-	io.Copy(w, obj)
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
+	copyAttachment(w, r, obj, storageKey)
+}
+
+// copyAttachment рвёт соединение, если поток оборвался после заголовков.
+// Обычный return дописал бы ответ как успешный, и клиент сохранил обрезок.
+func copyAttachment(w http.ResponseWriter, r *http.Request, body io.Reader, storageKey string) {
+	if _, err := io.Copy(w, body); err != nil {
+		slog.WarnContext(r.Context(), "failed to stream attachment", "storage_key", storageKey, "error", err)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func attachmentObjectError(err error) *apperr.Error {
+	var resp minio.ErrorResponse
+	if errors.As(err, &resp) && resp.Code == minio.NoSuchKey {
+		return apperr.New(apperr.CodeFileNotFoundOnDisk, "file not found on disk")
+	}
+	return apperr.New(apperr.CodeStorageUnavailable, "storage unavailable")
 }
