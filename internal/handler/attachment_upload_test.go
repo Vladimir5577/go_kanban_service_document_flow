@@ -21,13 +21,22 @@ func TestAttachmentObjectError(t *testing.T) {
 		t.Fatalf("нет объекта: статус %d, нужен 404", missing.Code)
 	}
 
+	cause := errors.New("connection refused")
+	appErr := attachmentObjectError(cause)
+	if !errors.Is(appErr, cause) {
+		t.Fatalf("первопричина ошибки потеряна: %v", appErr)
+	}
+
 	down := httptest.NewRecorder()
-	helper.WriteError(down, attachmentObjectError(errors.New("connection refused")))
+	helper.WriteError(down, appErr)
 	if down.Code != http.StatusBadGateway {
 		t.Fatalf("хранилище недоступно: статус %d, нужен 502", down.Code)
 	}
 	if !strings.Contains(down.Body.String(), string(apperr.CodeStorageUnavailable)) {
 		t.Fatalf("тело 502: %s", down.Body.String())
+	}
+	if strings.Contains(down.Body.String(), cause.Error()) {
+		t.Fatalf("внутренняя ошибка не должна утекать в ответ: %s", down.Body.String())
 	}
 }
 

@@ -117,5 +117,9 @@ func attachmentObjectError(err error) *apperr.Error {
 	if errors.As(err, &resp) && resp.Code == minio.NoSuchKey {
 		return apperr.New(apperr.CodeFileNotFoundOnDisk, "file not found on disk")
 	}
-	return apperr.New(apperr.CodeStorageUnavailable, "storage unavailable")
+	return &apperr.Error{
+		Code:    apperr.CodeStorageUnavailable,
+		Message: "storage unavailable",
+		Err:     err,
+	}
 }
