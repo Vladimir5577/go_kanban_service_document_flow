@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
@@ -26,12 +27,36 @@ type uploadedFile struct {
 	SizeBytes   int64
 }
 
+const (
+	maxAttachmentSizeBytes      = 100 << 20 // 100 МБ
+	maxAttachmentMultipartBytes = maxAttachmentSizeBytes + (5 << 20)
+	multipartMemoryLimitBytes   = 16 << 20
+	attachmentIOTimeout         = 5 * time.Minute
+)
+
+func extendAttachmentDeadlines(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(attachmentIOTimeout)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
 // receiveAttachmentFile читает поле `file` и кладёт объект в MinIO под cardID.
 // Ошибку сам пишет в ответ и возвращает nil.
 func receiveAttachmentFile(w http.ResponseWriter, r *http.Request, minioSvc service.MinioServiceInterface, cfg *config.Config, cardID int64) *uploadedFile {
-	if err := r.ParseMultipartForm(50 << 20); err != nil { // 50 MB
+	extendAttachmentDeadlines(w)
+	r.Body = http.MaxBytesReader(w, r.Body, maxAttachmentMultipartBytes)
+	if err := r.ParseMultipartForm(multipartMemoryLimitBytes); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			helper.WriteError(w, apperr.New(apperr.CodeFileTooLarge, "file too large"))
+			return nil
+		}
 		helper.WriteError(w, apperr.New(apperr.CodeFileNotProvided, "file not provided"))
 		return nil
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 
 	file, header, err := r.FormFile("file")
@@ -40,6 +65,11 @@ func receiveAttachmentFile(w http.ResponseWriter, r *http.Request, minioSvc serv
 		return nil
 	}
 	defer file.Close()
+
+	if header.Size > maxAttachmentSizeBytes {
+		helper.WriteError(w, apperr.New(apperr.CodeFileTooLarge, "file too large"))
+		return nil
+	}
 
 	// Ключ объекта НЕ должен содержать исходное имя файла: MinIO хранит объекты
 	// как файлы, а сегмент пути в ФС ограничен 255 байтами. Имя >218 символов
@@ -78,6 +108,7 @@ func discardUploadedFile(r *http.Request, minioSvc service.MinioServiceInterface
 
 // serveAttachmentFile отдаёт объект из MinIO: inline для превью, иначе на скачивание.
 func serveAttachmentFile(w http.ResponseWriter, r *http.Request, minioSvc service.MinioServiceInterface, cfg *config.Config, storageKey, filename, contentType string, inline bool) {
+	extendAttachmentDeadlines(w)
 	obj, err := minioSvc.GetObject(r.Context(), cfg.MinioBucket, storageKey)
 	if err != nil {
 		helper.WriteError(w, attachmentObjectError(err))

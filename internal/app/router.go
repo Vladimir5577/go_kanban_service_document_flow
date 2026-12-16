@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"go_kanban_service/internal/middleware"
@@ -15,7 +16,7 @@ func setupRouter(h Handlers, authMw *middleware.AuthMiddleware) *chi.Mux {
 
 	r.Use(middleware.RequestLogger())
 	r.Use(chiMiddleware.Recoverer)
-	r.Use(chiMiddleware.Timeout(15 * time.Second))
+	r.Use(requestTimeout(15*time.Second, 5*time.Minute))
 
 	// public API group
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -132,4 +133,22 @@ func setupRouter(h Handlers, authMw *middleware.AuthMiddleware) *chi.Mux {
 	})
 
 	return r
+}
+
+// requestTimeout даёт маршрутам вложений увеличенный таймаут, чтобы загрузка и
+// скачивание крупных файлов (до 100 МБ) успевали завершиться и не обрывались на 15 секундах.
+func requestTimeout(defaultTimeout, attachmentTimeout time.Duration) func(http.Handler) http.Handler {
+	normal := chiMiddleware.Timeout(defaultTimeout)
+	attachment := chiMiddleware.Timeout(attachmentTimeout)
+	return func(next http.Handler) http.Handler {
+		normalNext := normal(next)
+		attachmentNext := attachment(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/attachments") {
+				attachmentNext.ServeHTTP(w, r)
+				return
+			}
+			normalNext.ServeHTTP(w, r)
+		})
+	}
 }

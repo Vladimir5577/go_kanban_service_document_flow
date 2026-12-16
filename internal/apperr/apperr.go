@@ -45,6 +45,7 @@ const (
 	CodeDescriptionInvalidType      ErrorCode = "description_invalid_type"
 	CodeFileNotFoundOnDisk          ErrorCode = "file_not_found_on_disk"
 	CodeFileNotProvided             ErrorCode = "file_not_provided"
+	CodeFileTooLarge                ErrorCode = "file_too_large"
 	CodeStorageUnavailable          ErrorCode = "storage_unavailable"
 	CodeFilenameTooLong             ErrorCode = "filename_too_long"
 	CodeFolderNameRequired          ErrorCode = "folder_name_required"
@@ -156,6 +157,7 @@ func categoryCode(code ErrorCode) ErrorCode {
 		CodeCommentBodyTooLong,
 		CodeDescriptionInvalidType,
 		CodeFileNotProvided,
+		CodeFileTooLarge,
 		CodeFilenameTooLong,
 		CodeFolderNameRequired,
 		CodeFolderNameTooLong,
