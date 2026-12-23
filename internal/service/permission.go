@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"go_kanban_service/internal/apperr"
@@ -42,17 +43,27 @@ func NewPermissionService(db *pgxpool.Pool, projectRepo repository.ProjectReposi
 	}
 }
 
-// resolveRole решает роль по владельцу и членству: владелец проекта всегда
-// ADMIN, иначе роль берётся из членства, а его отсутствие означает отказ.
+const systemRoleAdmin = "ROLE_ADMIN"
+
+func isSystemAdmin(roles []string) bool {
+	return slices.Contains(roles, systemRoleAdmin)
+}
+
+// resolveRole решает роль по владельцу, членству и системной роли: владелец
+// проекта всегда ADMIN, участник получает свою роль, системный ROLE_ADMIN без
+// членства — VIEWER, иначе отказ.
 // Чистая функция — вся логика доступа собрана здесь и проверяется тестом.
-func resolveRole(userID, ownerID int64, member *model.ProjectUser) (Role, error) {
+func resolveRole(userID, ownerID int64, member *model.ProjectUser, systemAdmin bool) (Role, error) {
 	if userID == ownerID {
 		return RoleAdmin, nil
 	}
-	if member == nil {
-		return "", accessDenied()
+	if member != nil {
+		return Role(member.Role), nil
 	}
-	return Role(member.Role), nil
+	if systemAdmin {
+		return RoleViewer, nil
+	}
+	return "", accessDenied()
 }
 
 // hasRole сообщает, дотягивает ли роль до требуемой. Неизвестная роль с любой
@@ -88,7 +99,7 @@ func (s *PermissionService) GetMemberRole(ctx context.Context, projectID int64) 
 		member, _ = s.memberRepo.GetProjectMember(ctx, projectID, user.ID)
 	}
 
-	return resolveRole(user.ID, project.OwnerID, member)
+	return resolveRole(user.ID, project.OwnerID, member, isSystemAdmin(user.Roles))
 }
 
 // RequireRole проверяет, есть ли у пользователя требуемый уровень прав
@@ -139,7 +150,7 @@ func (s *PermissionService) RequireCardRole(ctx context.Context, cardID int64, m
 	if err != nil {
 		return CardAccess{}, withNotFoundCode(repository.NormalizeError(err), apperr.CodeCardNotFound)
 	}
-	role, err := checkContextRole(user.ID, row.OwnerID, row.MemberRole, row.ProjectDeletedAt, minRole)
+	role, err := checkContextRole(user.ID, row.OwnerID, row.MemberRole, row.ProjectDeletedAt, isSystemAdmin(user.Roles), minRole)
 	if err != nil {
 		return CardAccess{}, err
 	}
@@ -172,8 +183,8 @@ func (s *PermissionService) RequireCardRole(ctx context.Context, cardID int64, m
 }
 
 // checkContextRole — общая часть проверок по контексту карточки и колонки:
-// проект в мягком удалении, роль по владельцу и членству, требуемый уровень.
-func checkContextRole(userID, ownerID int64, memberRole pgtype.Text, projectDeletedAt pgtype.Timestamptz, minRole Role) (Role, error) {
+// проект в мягком удалении, роль по владельцу/членству/ROLE_ADMIN, требуемый уровень.
+func checkContextRole(userID, ownerID int64, memberRole pgtype.Text, projectDeletedAt pgtype.Timestamptz, systemAdmin bool, minRole Role) (Role, error) {
 	// Проект в мягком удалении: код тот же, что отдавал GetProject.
 	if projectDeletedAt.Valid {
 		return "", apperr.New(apperr.CodeProjectNotFound, string(apperr.CodeProjectNotFound))
@@ -184,7 +195,7 @@ func checkContextRole(userID, ownerID int64, memberRole pgtype.Text, projectDele
 	if memberRole.Valid {
 		member = &model.ProjectUser{Role: memberRole.String}
 	}
-	role, err := resolveRole(userID, ownerID, member)
+	role, err := resolveRole(userID, ownerID, member, systemAdmin)
 	if err != nil {
 		return "", err
 	}
@@ -214,7 +225,7 @@ func (s *PermissionService) RequireColumnRole(ctx context.Context, columnID int6
 	if err != nil {
 		return ColumnAccess{}, withNotFoundCode(repository.NormalizeError(err), apperr.CodeColumnNotFound)
 	}
-	if _, err := checkContextRole(user.ID, row.OwnerID, row.MemberRole, row.ProjectDeletedAt, minRole); err != nil {
+	if _, err := checkContextRole(user.ID, row.OwnerID, row.MemberRole, row.ProjectDeletedAt, isSystemAdmin(user.Roles), minRole); err != nil {
 		return ColumnAccess{}, err
 	}
 	return ColumnAccess{

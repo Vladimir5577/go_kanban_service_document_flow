@@ -17,22 +17,25 @@ func member(role Role) *model.ProjectUser {
 
 func TestResolveRole(t *testing.T) {
 	tests := []struct {
-		name    string
-		userID  int64
-		ownerID int64
-		member  *model.ProjectUser
-		want    Role
-		denied  bool
+		name        string
+		userID      int64
+		ownerID     int64
+		member      *model.ProjectUser
+		systemAdmin bool
+		want        Role
+		denied      bool
 	}{
 		{name: "владелец всегда админ", userID: 1, ownerID: 1, member: nil, want: RoleAdmin},
 		{name: "владелец админ, даже если числится вьюером", userID: 1, ownerID: 1, member: member(RoleViewer), want: RoleAdmin},
 		{name: "участник получает свою роль", userID: 7, ownerID: 1, member: member(RoleEditor), want: RoleEditor},
 		{name: "не участник — отказ", userID: 7, ownerID: 1, member: nil, denied: true},
+		{name: "системный админ не участник — вьюер", userID: 9, ownerID: 1, member: nil, systemAdmin: true, want: RoleViewer},
+		{name: "системный админ участник сохраняет свою роль", userID: 7, ownerID: 1, member: member(RoleEditor), systemAdmin: true, want: RoleEditor},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveRole(tt.userID, tt.ownerID, tt.member)
+			got, err := resolveRole(tt.userID, tt.ownerID, tt.member, tt.systemAdmin)
 
 			if tt.denied {
 				var appErr *apperr.Error
@@ -83,24 +86,28 @@ func TestCheckContextRole(t *testing.T) {
 	deleted := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 
 	tests := []struct {
-		name     string
-		userID   int64
-		member   pgtype.Text
-		deleted  pgtype.Timestamptz
-		minRole  Role
-		want     Role
-		wantCode apperr.ErrorCode
+		name        string
+		userID      int64
+		member      pgtype.Text
+		deleted     pgtype.Timestamptz
+		systemAdmin bool
+		minRole     Role
+		want        Role
+		wantCode    apperr.ErrorCode
 	}{
 		{name: "владелец без членства — админ", userID: 1, minRole: RoleAdmin, want: RoleAdmin},
 		{name: "редактор проходит на редактора", userID: 7, member: role(RoleEditor), minRole: RoleEditor, want: RoleEditor},
 		{name: "вьюер не проходит на редактора", userID: 7, member: role(RoleViewer), minRole: RoleEditor, wantCode: apperr.CodeAccessDenied},
 		{name: "не участник — отказ", userID: 7, minRole: RoleViewer, wantCode: apperr.CodeAccessDenied},
+		{name: "системный админ проходит на чтение", userID: 9, systemAdmin: true, minRole: RoleViewer, want: RoleViewer},
+		{name: "системный админ не проходит на правку", userID: 9, systemAdmin: true, minRole: RoleEditor, wantCode: apperr.CodeAccessDenied},
 		{name: "удалённый проект важнее прав", userID: 1, deleted: deleted, minRole: RoleViewer, wantCode: apperr.CodeProjectNotFound},
+		{name: "удалённый проект закрыт и для системного админа", userID: 9, deleted: deleted, systemAdmin: true, minRole: RoleViewer, wantCode: apperr.CodeProjectNotFound},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := checkContextRole(tt.userID, 1, tt.member, tt.deleted, tt.minRole)
+			got, err := checkContextRole(tt.userID, 1, tt.member, tt.deleted, tt.systemAdmin, tt.minRole)
 			if tt.wantCode != "" {
 				var appErr *apperr.Error
 				if !errors.As(err, &appErr) || appErr.Code != tt.wantCode {

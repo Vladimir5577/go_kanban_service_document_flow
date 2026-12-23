@@ -63,14 +63,7 @@ func (s *ProjectService) ListProjects(ctx context.Context, f model.ProjectListFi
 	if !ok {
 		return nil, apperr.New(apperr.CodeUnauthorized, string(apperr.CodeUnauthorized))
 	}
-	isAdmin := false
-	for _, role := range user.Roles {
-		if role == "ROLE_ADMIN" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
+	if !isSystemAdmin(user.Roles) {
 		return nil, apperr.New(apperr.CodeAccessDenied, string(apperr.CodeAccessDenied))
 	}
 
@@ -143,8 +136,12 @@ func (s *ProjectService) createDefaultBoard(ctx context.Context, projectID int64
 }
 
 func (s *ProjectService) GetProject(ctx context.Context, id int64, includeArchived bool) (*dto.ProjectResponse, error) {
-	if err := s.permSvc.RequireRole(ctx, id, RoleViewer); err != nil {
+	userRole, err := s.permSvc.GetMemberRole(ctx, id)
+	if err != nil {
 		return nil, err
+	}
+	if !hasRole(userRole, RoleViewer) {
+		return nil, accessDenied()
 	}
 
 	p, err := s.repo.GetProject(ctx, id)
@@ -228,13 +225,8 @@ func (s *ProjectService) GetProject(ctx context.Context, id int64, includeArchiv
 	// Права текущего пользователя
 	if currUser, ok := middleware.GetUser(ctx); ok {
 		resp.IsOwner = (currUser.ID == p.OwnerID)
-		for _, m := range members {
-			if m.UserID == currUser.ID {
-				resp.MemberRole = m.Role
-				resp.IsProjectAdmin = (m.Role == string(RoleAdmin) || resp.IsOwner)
-				break
-			}
-		}
+		resp.MemberRole = string(userRole)
+		resp.IsProjectAdmin = (userRole == RoleAdmin || resp.IsOwner)
 	}
 
 	return resp, nil
