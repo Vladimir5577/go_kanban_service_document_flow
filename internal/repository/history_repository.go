@@ -88,7 +88,6 @@ func (r *HistoryRepository) List(ctx context.Context, projectID, cardID, userID,
 			id := row.UserID.Int64
 			item.UserID = &id
 		}
-		item.UserName = joinPersonName(row.Lastname, row.Firstname, row.Patronymic)
 		items = append(items, item)
 	}
 	return items, nil
@@ -160,22 +159,4 @@ func derefPayload(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-func joinPersonName(last, first pgtype.Text, patronymic pgtype.Text) string {
-	parts := make([]string, 0, 3)
-	if last.Valid && last.String != "" {
-		parts = append(parts, last.String)
-	}
-	if first.Valid && first.String != "" {
-		parts = append(parts, first.String)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	out := parts[0]
-	if len(parts) > 1 {
-		out += " " + parts[1]
-	}
-	return out
 }

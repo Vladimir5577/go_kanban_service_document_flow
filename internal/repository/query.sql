@@ -649,16 +649,13 @@ JOIN kanban_column c ON c.id = COALESCE(card.column_id, parent.column_id)
 JOIN kanban_board b ON c.board_id = b.id
 WHERE card.id = $1;
 
--- name: GetProjectAssignee :one
--- Кандидат в исполнители вместе с членством в проекте — одним запросом вместо
--- GetUsersByIDs + GetProject + GetProjectMember. Владельца в kanban_project_user
--- может не быть: его отличает вызывающий по owner_id из контекста карточки.
-SELECT u.id, u.login, u.lastname, u.firstname, u.patronymic, u.avatar_name,
-       (pu.user_id IS NOT NULL)::bool AS is_member
-FROM users u
-LEFT JOIN kanban_project_user pu
-       ON pu.kanban_project_id = sqlc.arg(project_id) AND pu.user_id = u.id
-WHERE u.id = sqlc.arg(user_id);
+-- name: GetProjectMemberUserIDs :many
+-- Возвращает подмножество user_ids, состоящих в проекте (владельца в таблице
+-- может не быть — его проверяет вызывающий по owner_id).
+SELECT user_id
+FROM kanban_project_user
+WHERE kanban_project_id = sqlc.arg(project_id)
+  AND user_id = ANY(sqlc.arg(user_ids)::bigint[]);
 
 -- name: GetColumnContext :one
 -- То же, что GetCardContext, но от колонки — всё, что нужно созданию карточки,
@@ -734,7 +731,8 @@ WHERE kanban_project_id = $1 AND user_id = $2;
 -- TASK COLLABORANTS
 -- ==============================
 
--- name: ListTaskCollaborants :many
+-- name: ListTaskCollaborantIDs :many
+-- Уникальные user_id всех участников и владельцев видимых пользователю активных проектов.
 -- Проекты смотрящего — UNION, а не OR: с OR планировщик считает доступной
 -- половину проектов и читает весь kanban_project_user вместо участников своих.
 WITH visible AS (
@@ -753,22 +751,10 @@ ids AS (
     FROM kanban_project_user pu
     INNER JOIN visible ON visible.id = pu.kanban_project_id
 )
-SELECT COUNT(*) OVER ()::bigint AS total_count,
-       u.id, u.login, u.lastname, u.firstname, u.patronymic, u.avatar_name
+SELECT user_id
 FROM ids
-INNER JOIN users u ON u.id = ids.user_id
-WHERE u.deleted_at IS NULL
-  AND u.id <> sqlc.arg(viewer_id)
-  AND (
-      sqlc.arg(name_query)::text = ''
-      OR u.lastname ILIKE '%' || sqlc.arg(name_query) || '%' ESCAPE '\'
-      OR u.firstname ILIKE '%' || sqlc.arg(name_query) || '%' ESCAPE '\'
-      OR u.login ILIKE '%' || sqlc.arg(name_query) || '%' ESCAPE '\'
-      OR COALESCE(u.patronymic, '') ILIKE '%' || sqlc.arg(name_query) || '%' ESCAPE '\'
-  )
-ORDER BY u.lastname ASC, u.firstname ASC, u.id ASC
-LIMIT sqlc.arg(page_limit)
-OFFSET sqlc.arg(page_offset);
+WHERE user_id <> sqlc.arg(viewer_id)
+ORDER BY user_id ASC;
 
 -- ==============================
 -- PROJECT HISTORY
@@ -793,12 +779,8 @@ SELECT
     j.entity_link,
     j.payload,
     j.created_at,
-    (j.entity_type = 'card' AND j.card_id IS NOT NULL AND j.entity_id <> j.card_id) AS is_child,
-    u.lastname,
-    u.firstname,
-    u.patronymic
+    (j.entity_type = 'card' AND j.card_id IS NOT NULL AND j.entity_id <> j.card_id) AS is_child
 FROM kanban_project_history j
-LEFT JOIN users u ON u.id = j.user_id
 WHERE j.project_id = sqlc.arg(project_id)
   AND (sqlc.arg(card_id)::bigint = 0 OR j.card_id = sqlc.arg(card_id))
   AND (sqlc.arg(user_id)::bigint = 0 OR j.user_id = sqlc.arg(user_id))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go_kanban_service/internal/apperr"
+	"go_kanban_service/internal/dto"
 	"go_kanban_service/internal/middleware"
 	"go_kanban_service/internal/model"
 	"go_kanban_service/internal/repository"
@@ -25,6 +26,7 @@ type HistoryServiceInterface interface {
 type HistoryService struct {
 	repo       repository.HistoryRepositoryInterface
 	memberRepo repository.ProjectMemberRepositoryInterface
+	userRepo   repository.UserRepositoryInterface
 	permSvc    *PermissionService
 	realtime   *KanbanRealtimePublisher
 	cardRepo   repository.CardRepositoryInterface
@@ -34,6 +36,7 @@ type HistoryService struct {
 func NewHistoryService(
 	repo repository.HistoryRepositoryInterface,
 	memberRepo repository.ProjectMemberRepositoryInterface,
+	userRepo repository.UserRepositoryInterface,
 	permSvc *PermissionService,
 	realtime *KanbanRealtimePublisher,
 	cardRepo repository.CardRepositoryInterface,
@@ -42,6 +45,7 @@ func NewHistoryService(
 	return &HistoryService{
 		repo:       repo,
 		memberRepo: memberRepo,
+		userRepo:   userRepo,
 		permSvc:    permSvc,
 		realtime:   realtime,
 		cardRepo:   cardRepo,
@@ -115,6 +119,31 @@ func (s *HistoryService) list(ctx context.Context, projectID, cardID, cursor int
 	if int32(len(rows)) > limit {
 		page.HasMore = true
 		rows = rows[:limit]
+	}
+	if s.userRepo != nil && len(rows) > 0 {
+		userIDs := make([]int64, 0, len(rows))
+		for i := range rows {
+			if rows[i].UserID != nil {
+				userIDs = append(userIDs, *rows[i].UserID)
+			}
+		}
+		if len(userIDs) > 0 {
+			users, err := s.userRepo.GetUsersByIDs(ctx, userIDs)
+			if err != nil {
+				return nil, err
+			}
+			byID := make(map[int64]model.User, len(users))
+			for _, u := range users {
+				byID[u.ID] = u
+			}
+			for i := range rows {
+				if rows[i].UserID != nil {
+					if u, ok := byID[*rows[i].UserID]; ok {
+						rows[i].UserName = dto.UserDisplayName(u)
+					}
+				}
+			}
+		}
 	}
 	page.Items = rows
 	if len(rows) > 0 {

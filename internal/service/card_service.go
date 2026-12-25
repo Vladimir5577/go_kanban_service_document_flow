@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -392,7 +393,7 @@ func (s *CardService) cardDetail(ctx context.Context, id int64, acc CardAccess) 
 			resp.Assignees = append(resp.Assignees, &dto.CardAssigneeResponse{
 				ID:        u.ID,
 				Name:      name,
-				AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+				AvatarUrl: u.AvatarThumbnailURL,
 			})
 		}
 	}
@@ -404,7 +405,7 @@ func (s *CardService) cardDetail(ctx context.Context, id int64, acc CardAccess) 
 				ID:        u.ID,
 				Firstname: u.Firstname,
 				Lastname:  u.Lastname,
-				AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+				AvatarUrl: u.AvatarThumbnailURL,
 			}
 		}
 	}
@@ -414,7 +415,7 @@ func (s *CardService) cardDetail(ctx context.Context, id int64, acc CardAccess) 
 				ID:        u.ID,
 				Firstname: u.Firstname,
 				Lastname:  u.Lastname,
-				AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+				AvatarUrl: u.AvatarThumbnailURL,
 			}
 		}
 	}
@@ -493,7 +494,7 @@ func (s *CardService) GetCardStandalone(ctx context.Context, id int64) (*dto.Car
 			item.Lastname = u.Lastname
 			item.Firstname = u.Firstname
 			item.Patronymic = u.Patronymic
-			item.AvatarUrl = dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail)
+			item.AvatarUrl = u.AvatarThumbnailURL
 		}
 		memberResp = append(memberResp, item)
 	}
@@ -614,13 +615,73 @@ func (s *CardService) ListTaskCollaborants(ctx context.Context, f repository.Tas
 	if userID == nil {
 		return nil, apperr.ErrUnauthorized
 	}
-	f.ViewerID = *userID
 
-	rows, total, err := s.repo.ListTaskCollaborants(ctx, f)
+	ids, err := s.repo.ListTaskCollaborantIDs(ctx, *userID)
 	if err != nil {
 		return nil, err
 	}
-	return &dto.TaskCollaborantsResponse{Items: dto.MapUsersResponse(rows), Total: total}, nil
+	if len(ids) == 0 {
+		return &dto.TaskCollaborantsResponse{Items: []*dto.UserResponse{}, Total: 0}, nil
+	}
+
+	users, err := s.userRepo.GetUsersByIDsStrict(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	page, total := filterAndPageCollaborants(users, f.NameQuery, f.Offset, f.Limit)
+	return &dto.TaskCollaborantsResponse{Items: dto.MapUsersResponse(page), Total: total}, nil
+}
+
+func filterAndPageCollaborants(users []model.User, query string, offset, limit int32) ([]model.User, int64) {
+	q := strings.ToLower(strings.TrimSpace(query))
+
+	filtered := make([]model.User, 0, len(users))
+	for _, u := range users {
+		if u.Deleted {
+			continue
+		}
+		if q != "" && !matchesCollaborantQuery(u, q) {
+			continue
+		}
+		filtered = append(filtered, u)
+	}
+
+	sort.Slice(filtered, func(i, j int) bool {
+		if filtered[i].Lastname != filtered[j].Lastname {
+			return filtered[i].Lastname < filtered[j].Lastname
+		}
+		if filtered[i].Firstname != filtered[j].Firstname {
+			return filtered[i].Firstname < filtered[j].Firstname
+		}
+		return filtered[i].ID < filtered[j].ID
+	})
+
+	total := int64(len(filtered))
+	start := int(offset)
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(filtered) {
+		return nil, total
+	}
+	end := len(filtered)
+	if limit > 0 && start+int(limit) < end {
+		end = start + int(limit)
+	}
+	return filtered[start:end], total
+}
+
+func matchesCollaborantQuery(u model.User, lowerQuery string) bool {
+	if strings.Contains(strings.ToLower(u.Lastname), lowerQuery) ||
+		strings.Contains(strings.ToLower(u.Firstname), lowerQuery) ||
+		strings.Contains(strings.ToLower(u.Login), lowerQuery) {
+		return true
+	}
+	if u.Patronymic != nil && strings.Contains(strings.ToLower(*u.Patronymic), lowerQuery) {
+		return true
+	}
+	return false
 }
 
 // UpdateCard правит собственные поля карточки. Запросы: контекст с правами,
@@ -797,7 +858,7 @@ func (s *CardService) cardUpdateResponse(ctx context.Context, c *model.Card, boa
 		resp.Assignees = append(resp.Assignees, &dto.CardAssigneeResponse{
 			ID:        users[i].ID,
 			Name:      dto.UserDisplayName(users[i]),
-			AvatarUrl: dto.UserAvatarURL(s.cfg, users[i].AvatarName, dto.AvatarSizeThumbnail),
+			AvatarUrl: users[i].AvatarThumbnailURL,
 		})
 	}
 	return resp, nil
@@ -871,18 +932,35 @@ func (s *CardService) UpdateAssignees(ctx context.Context, id int64, userIDs []i
 	}
 
 	users := make([]model.User, 0, len(userIDs))
-	for _, uid := range userIDs {
-		u, isMember, err := s.userRepo.GetProjectAssignee(ctx, acc.ProjectID, uid)
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil, apperr.New(apperr.CodeUserNotFound, "user not found")
-		}
+	if len(userIDs) > 0 {
+		fetchedUsers, err := s.userRepo.GetUsersByIDsStrict(ctx, userIDs)
 		if err != nil {
 			return nil, err
 		}
-		if !isMember && u.ID != acc.OwnerID {
-			return nil, apperr.New(apperr.CodeUserNotProjectMember, "user is not project member")
+		userByID := make(map[int64]model.User, len(fetchedUsers))
+		for _, u := range fetchedUsers {
+			userByID[u.ID] = u
 		}
-		users = append(users, *u)
+		for _, uid := range userIDs {
+			if _, ok := userByID[uid]; !ok {
+				return nil, apperr.New(apperr.CodeUserNotFound, "user not found")
+			}
+		}
+
+		memberIDs, err := s.projectMemberRepo.GetMemberUserIDs(ctx, acc.ProjectID, userIDs)
+		if err != nil {
+			return nil, err
+		}
+		isMember := make(map[int64]bool, len(memberIDs))
+		for _, mid := range memberIDs {
+			isMember[mid] = true
+		}
+		for _, uid := range userIDs {
+			if !isMember[uid] && uid != acc.OwnerID {
+				return nil, apperr.New(apperr.CodeUserNotProjectMember, "user is not project member")
+			}
+			users = append(users, userByID[uid])
+		}
 	}
 
 	oldIDs, err := s.repo.ReplaceCardAssignees(ctx, id, userIDs)
@@ -926,7 +1004,7 @@ func (s *CardService) UpdateAssignees(ctx context.Context, id int64, userIDs []i
 		assignees = append(assignees, &dto.CardAssigneeResponse{
 			ID:        user.ID,
 			Name:      dto.UserDisplayName(user),
-			AvatarUrl: dto.UserAvatarURL(s.cfg, user.AvatarName, dto.AvatarSizeThumbnail),
+			AvatarUrl: user.AvatarThumbnailURL,
 		})
 		realtimeAssignees = append(realtimeAssignees, formatRealtimeAssignee(s.cfg, user))
 	}
@@ -1377,7 +1455,7 @@ func (s *CardService) fillCompletionUsers(ctx context.Context, resp *dto.CardCom
 				ID:        u.ID,
 				Firstname: u.Firstname,
 				Lastname:  u.Lastname,
-				AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+				AvatarUrl: u.AvatarThumbnailURL,
 			}
 		}
 	}
@@ -1386,7 +1464,7 @@ func (s *CardService) fillCompletionUsers(ctx context.Context, resp *dto.CardCom
 			resp.Assignees = append(resp.Assignees, &dto.CardAssigneeResponse{
 				ID:        u.ID,
 				Name:      dto.UserDisplayName(*u),
-				AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+				AvatarUrl: u.AvatarThumbnailURL,
 			})
 		}
 	}

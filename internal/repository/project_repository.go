@@ -107,14 +107,8 @@ func (r *ProjectRepository) ListProjects(ctx context.Context, f model.ProjectLis
 				JOIN kanban_board b ON b.id = col.board_id
 				WHERE b.kanban_project_id = p.id
 			) AS tasks_count,
-			p.owner_id,
-			u.login,
-			u.lastname,
-			u.firstname,
-			u.patronymic,
-			u.avatar_name
+			p.owner_id
 		FROM kanban_project p
-		LEFT JOIN users u ON u.id = p.owner_id
 		WHERE %s
 		ORDER BY %s %s, p.id DESC
 		LIMIT $%d OFFSET $%d`, where, orderBySQL, orderSQL, argN, argN+1)
@@ -128,25 +122,12 @@ func (r *ProjectRepository) ListProjects(ctx context.Context, f model.ProjectLis
 	items := make([]model.ProjectListItem, 0)
 	for rows.Next() {
 		var item model.ProjectListItem
-		var ownerID int64
-		var ownerLogin, ownerLastname, ownerFirstname *string
-		var ownerPatronymic, ownerAvatar *string
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.Description, &item.CreatedAt, &item.DeletedAt,
 			&item.MembersCount, &item.BoardsCount, &item.TasksCount,
-			&ownerID, &ownerLogin, &ownerLastname, &ownerFirstname, &ownerPatronymic, &ownerAvatar,
+			&item.OwnerID,
 		); err != nil {
 			return nil, err
-		}
-		if ownerLogin != nil {
-			item.Owner = &model.User{
-				ID:         ownerID,
-				Login:      *ownerLogin,
-				Lastname:   *ownerLastname,
-				Firstname:  *ownerFirstname,
-				Patronymic: ownerPatronymic,
-				AvatarName: ownerAvatar,
-			}
 		}
 		items = append(items, item)
 	}

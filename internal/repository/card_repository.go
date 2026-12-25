@@ -21,7 +21,7 @@ type CardRepositoryInterface interface {
 	ListTasks(ctx context.Context, f TaskListParams) ([]AssignedCardRow, int64, error)
 	// SumTrackedMinutes — минуты записей в окне tracked_at по всем задачам списка, без LIMIT.
 	SumTrackedMinutes(ctx context.Context, f TaskListParams) (int64, error)
-	ListTaskCollaborants(ctx context.Context, f TaskCollaborantsParams) ([]model.User, int64, error)
+	ListTaskCollaborantIDs(ctx context.Context, viewerID int64) ([]int64, error)
 	GetChildCards(ctx context.Context, parentID int64) ([]model.Card, error)
 	GetChildStats(ctx context.Context, parentID int64) (total int64, maxPosition float64, err error)
 	MoveChildCard(ctx context.Context, id int64, position float64) (*model.CardMove, error)
@@ -410,46 +410,8 @@ func trackedMinutesSQL(f TaskListParams) (string, []any, error) {
 	return "SELECT COALESCE(SUM(w.minutes), 0)::bigint FROM kanban_card_time_wasting w WHERE " + pred, args, nil
 }
 
-func (r *CardRepository) ListTaskCollaborants(ctx context.Context, f TaskCollaborantsParams) ([]model.User, int64, error) {
-	queries := dbgen.New(r.Db)
-	params := dbgen.ListTaskCollaborantsParams{
-		ViewerID:   f.ViewerID,
-		NameQuery:  f.NameQuery,
-		PageLimit:  f.Limit,
-		PageOffset: f.Offset,
-	}
-	rows, err := queries.ListTaskCollaborants(ctx, params)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	var total int64
-	if len(rows) > 0 {
-		total = rows[0].TotalCount
-	} else if f.Offset > 0 {
-		probe := params
-		probe.PageLimit, probe.PageOffset = 1, 0
-		first, err := queries.ListTaskCollaborants(ctx, probe)
-		if err != nil {
-			return nil, 0, err
-		}
-		if len(first) > 0 {
-			total = first[0].TotalCount
-		}
-	}
-
-	result := make([]model.User, 0, len(rows))
-	for _, row := range rows {
-		result = append(result, model.User{
-			ID:         row.ID,
-			Login:      row.Login,
-			Lastname:   row.Lastname,
-			Firstname:  row.Firstname,
-			Patronymic: textPtr(row.Patronymic),
-			AvatarName: textPtr(row.AvatarName),
-		})
-	}
-	return result, total, nil
+func (r *CardRepository) ListTaskCollaborantIDs(ctx context.Context, viewerID int64) ([]int64, error) {
+	return dbgen.New(r.Db).ListTaskCollaborantIDs(ctx, viewerID)
 }
 
 func int8Ptr(v pgtype.Int8) *int64 {

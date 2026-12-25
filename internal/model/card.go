@@ -72,12 +72,14 @@ type ArchivedCard struct {
 	Description *string
 	ColumnTitle string
 	BorderColor *string
-	CreatedAt   time.Time
-	ArchivedAt  *time.Time
-	ArchivedBy  *User
-	CompletedAt *time.Time
-	CompletedBy *User
-	Assignees   []User
+	CreatedAt     time.Time
+	ArchivedAt    *time.Time
+	ArchivedByID  *int64
+	ArchivedBy    *User
+	CompletedAt   *time.Time
+	CompletedByID *int64
+	CompletedBy   *User
+	Assignees     []User
 }
 
 type ChecklistCount struct {

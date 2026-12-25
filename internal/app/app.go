@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"go_kanban_service/internal/config"
 	"go_kanban_service/internal/handler"
 	"go_kanban_service/internal/messaging/events"
-	"go_kanban_service/internal/messaging/usersync"
 	"go_kanban_service/internal/middleware"
 	"go_kanban_service/internal/repository"
 	"go_kanban_service/internal/service"
@@ -25,10 +23,9 @@ import (
 )
 
 type App struct {
-	router           *chi.Mux
-	cfg              *config.Config
-	userSyncConsumer *usersync.Consumer
-	publisher        *events.Publisher
+	router    *chi.Mux
+	cfg       *config.Config
+	publisher *events.Publisher
 }
 
 type Handlers struct {
@@ -69,9 +66,9 @@ func NewApp(cfg *config.Config, db *pgxpool.Pool) (*App, error) {
 
 	permSvc := service.NewPermissionService(db, projectRepo, projectMemberRepo)
 
-	symfonyClient := client.NewSymfonyClient(cfg)
+	directoryClient := client.NewDirectoryClient(cfg)
 
-	userRepo := repository.NewUserRepository(db, symfonyClient, cfg.Clock)
+	userRepo := repository.NewUserRepository(directoryClient, cfg.UserCacheTTL, cfg.UserCacheMaxSize, cfg.Clock)
 	userSvc := service.NewUserService(userRepo)
 	userHandler := handler.NewUserHandler(userSvc)
 
@@ -129,7 +126,7 @@ func NewApp(cfg *config.Config, db *pgxpool.Pool) (*App, error) {
 	labelHandler := handler.NewLabelHandler(labelSvc)
 
 	historyRepo := repository.NewHistoryRepository(db)
-	historySvc := service.NewHistoryService(historyRepo, projectMemberRepo, permSvc, realtimePublisher, cardRepo, columnRepo)
+	historySvc := service.NewHistoryService(historyRepo, projectMemberRepo, userRepo, permSvc, realtimePublisher, cardRepo, columnRepo)
 	historyHandler := handler.NewHistoryHandler(historySvc)
 	attachmentSvc.History = historySvc
 	commentAttachmentSvc.History = historySvc
@@ -174,27 +171,14 @@ func NewApp(cfg *config.Config, db *pgxpool.Pool) (*App, error) {
 	r := setupRouter(h, authMw)
 
 	return &App{
-		router:           r,
-		cfg:              cfg,
-		userSyncConsumer: usersync.NewConsumer(cfg, userRepo),
-		publisher:        notificationPublisher,
+		router:    r,
+		cfg:       cfg,
+		publisher: notificationPublisher,
 	}, nil
 }
 
 func (a *App) Run() error {
 	addr := fmt.Sprintf(":%s", a.cfg.Port)
-	appCtx, stopBackground := context.WithCancel(context.Background())
-	var backgroundWG sync.WaitGroup
-
-	if a.userSyncConsumer != nil {
-		backgroundWG.Add(1)
-		go func() {
-			defer backgroundWG.Done()
-			if err := a.userSyncConsumer.Run(appCtx); err != nil {
-				slog.Error("Ошибка RabbitMQ consumer синхронизации пользователей", "error", err)
-			}
-		}()
-	}
 
 	srv := &http.Server{
 		Addr:         addr,
@@ -218,7 +202,6 @@ func (a *App) Run() error {
 	<-quit
 
 	slog.Info("Получен сигнал завершения, начинаем graceful shutdown...")
-	stopBackground()
 
 	// Даем 5 секунд на завершение текущих запросов
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -226,18 +209,6 @@ func (a *App) Run() error {
 
 	if err := srv.Shutdown(ctx); err != nil {
 		return fmt.Errorf("ошибка при остановке сервера: %w", err)
-	}
-
-	backgroundDone := make(chan struct{})
-	go func() {
-		backgroundWG.Wait()
-		close(backgroundDone)
-	}()
-
-	select {
-	case <-backgroundDone:
-	case <-ctx.Done():
-		slog.Warn("Не все фоновые процессы завершились до таймаута")
 	}
 
 	if a.publisher != nil {

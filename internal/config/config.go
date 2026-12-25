@@ -22,7 +22,6 @@ type Config struct {
 	MercureJWTSecret string
 	RabbitMQDSN      string
 	RabbitMQExchange string
-	UserSyncQueue    string
 
 	// DB configuration
 	DBHost     string
@@ -37,14 +36,16 @@ type Config struct {
 	MinioSecretAccessKey string
 	MinioUseSSL          bool
 	MinioBucket          string
-	MinioUserBucket      string
 
 	// Imgproxy configuration
 	ImgproxyBaseUrl string
 
-	// Symfony internal API for Kanban
-	SymfonyInternalApiUrl string
-	SymfonyInternalApiKey string
+	// Directory service & user cache configuration
+	DirectoryServiceURL   string
+	DirectoryServiceToken string
+	DirectoryTimeout      time.Duration
+	UserCacheTTL          time.Duration
+	UserCacheMaxSize      int
 
 	// Clock provides current time in UTC (truncated to seconds).
 	// Used for TIMESTAMPTZ(0) columns. See internal/helper/clock.go
@@ -65,7 +66,6 @@ func Load() *Config {
 		MercureJWTSecret: getEnv("MERCURE_JWT_SECRET", ""),
 		RabbitMQDSN:      getEnv("RABBITMQ_TRANSPORT_DSN", "amqp://guest:guest@rabbitmq:5672/"),
 		RabbitMQExchange: getEnv("RABBITMQ_EVENTS_EXCHANGE", "events"),
-		UserSyncQueue:    getEnv("RABBITMQ_USER_SYNC_QUEUE", "kanban.user_sync"),
 
 		DBHost:     getEnv("DB_HOST", "localhost"),
 		DBPort:     getEnvAsInt("DB_PORT", 5432),
@@ -78,11 +78,13 @@ func Load() *Config {
 		MinioSecretAccessKey: getEnv("MINIO_SECRET_KEY", "minioadmin"),
 		MinioUseSSL:          getEnvAsBool("MINIO_USE_SSL", false),
 		MinioBucket:          getEnv("MINIO_BUCKET_NAME", "kanban"),
-		MinioUserBucket:      getEnv("MINIO_USER_BUCKET", "user"),
 
 		ImgproxyBaseUrl:       getEnv("IMGPROXY_BASE_URL", "http://localhost:8082"),
-		SymfonyInternalApiUrl: getEnv("SYMFONY_INTERNAL_API_URL", ""),
-		SymfonyInternalApiKey: getEnv("SYMFONY_INTERNAL_API_KEY", ""),
+		DirectoryServiceURL:   getEnv("DIRECTORY_SERVICE_URL", "http://directory_service:8093"),
+		DirectoryServiceToken: getEnv("DIRECTORY_SERVICE_TOKEN", ""),
+		DirectoryTimeout:      getEnvAsDuration("DIRECTORY_TIMEOUT", 3*time.Second),
+		UserCacheTTL:          getEnvAsDuration("USER_CACHE_TTL", 24*time.Hour),
+		UserCacheMaxSize:      getEnvAsInt("USER_CACHE_MAX_SIZE", 10000),
 	}
 
 	c.Clock = helper.NewClock()
@@ -134,6 +136,17 @@ func getEnvAsInt(key string, fallback int) int {
 	valueStr := getEnv(key, "")
 	if value, err := strconv.Atoi(valueStr); err == nil {
 		return value
+	}
+	return fallback
+}
+
+func getEnvAsDuration(key string, fallback time.Duration) time.Duration {
+	valueStr := getEnv(key, "")
+	if valueStr == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(valueStr); err == nil {
+		return d
 	}
 	return fallback
 }

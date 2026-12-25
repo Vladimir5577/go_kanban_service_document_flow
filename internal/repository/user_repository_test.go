@@ -1,65 +1,156 @@
 package repository
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"go_kanban_service/internal/apperr"
 	"go_kanban_service/internal/model"
 )
 
-func TestMissingUserIDs(t *testing.T) {
-	users := func(ids ...int64) []model.User {
-		out := make([]model.User, 0, len(ids))
-		for _, id := range ids {
-			out = append(out, model.User{ID: id})
-		}
-		return out
-	}
+type fakeClock struct {
+	now time.Time
+}
 
-	cases := []struct {
-		name  string
-		ids   []int64
-		found []model.User
-		want  []int64
-	}{
-		{
-			// Ровно тот случай, на котором ломалось прежнее len(users) < len(ids):
-			// сто комментариев от двух авторов, оба на месте — недостающих нет.
-			name:  "повторы при полном совпадении",
-			ids:   []int64{7, 7, 7, 9, 7, 9},
-			found: users(7, 9),
-			want:  nil,
-		},
-		{
-			name:  "недостающий отдаётся один раз, без дублей",
-			ids:   []int64{7, 42, 7, 42, 9},
-			found: users(7, 9),
-			want:  []int64{42},
-		},
-		{
-			name:  "не нашли никого",
-			ids:   []int64{1, 1, 2},
-			found: nil,
-			want:  []int64{1, 2},
-		},
-		{
-			name:  "лишние в выдаче не мешают",
-			ids:   []int64{5},
-			found: users(5, 6),
-			want:  nil,
+func (c *fakeClock) Now() time.Time {
+	return c.now
+}
+
+type fakeDirectoryClient struct {
+	calls [][]int64
+	users map[int64]model.User
+	err   error
+}
+
+func (f *fakeDirectoryClient) FetchUsersByIDs(_ context.Context, ids []int64) ([]model.User, error) {
+	cp := append([]int64(nil), ids...)
+	f.calls = append(f.calls, cp)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make([]model.User, 0, len(ids))
+	for _, id := range ids {
+		if u, ok := f.users[id]; ok {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+func TestUserRepository_CacheHitAndTTLExpiry(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
+	dir := &fakeDirectoryClient{
+		users: map[int64]model.User{
+			7: {ID: 7, Login: "ivanov", Lastname: "Иванов", Firstname: "Иван"},
+			9: {ID: 9, Login: "petrov", Lastname: "Петров", Firstname: "Пётр"},
 		},
 	}
 
-	for _, c := range cases {
-		got := missingUserIDs(c.ids, c.found)
-		if len(got) != len(c.want) {
-			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-			continue
-		}
-		for i := range got {
-			if got[i] != c.want[i] {
-				t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-				break
-			}
-		}
+	repo := NewUserRepository(dir, 24*time.Hour, 100, clk)
+
+	// 1. Первый вызов — промах, дубли схлопнуты до [7, 9].
+	got, err := repo.GetUsersByIDs(context.Background(), []int64{7, 7, 9, 0, -1})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(got) != 2 || len(dir.calls) != 1 || len(dir.calls[0]) != 2 {
+		t.Fatalf("got=%d calls=%v", len(got), dir.calls)
+	}
+
+	// 2. Через 23 часа — оба из кэша, в directory не ходим.
+	clk.now = clk.now.Add(23 * time.Hour)
+	got, err = repo.GetUsersByIDs(context.Background(), []int64{9, 7})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(got) != 2 || len(dir.calls) != 1 {
+		t.Fatalf("expected cache hit, calls=%v", dir.calls)
+	}
+
+	// 3. После 24 часов — протухло, идём заново и получаем обновлённую фамилию.
+	dir.users[7] = model.User{ID: 7, Login: "ivanov", Lastname: "Сидоров", Firstname: "Иван"}
+	clk.now = clk.now.Add(2 * time.Hour)
+	got, err = repo.GetUsersByIDs(context.Background(), []int64{7})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(dir.calls) != 2 || len(got) != 1 || got[0].Lastname != "Сидоров" {
+		t.Fatalf("expected refreshed user, got=%+v calls=%v", got, dir.calls)
+	}
+}
+
+func TestUserRepository_NotFoundIsNotCached(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
+	dir := &fakeDirectoryClient{users: map[int64]model.User{}}
+	repo := NewUserRepository(dir, 24*time.Hour, 100, clk)
+
+	got, err := repo.GetUsersByIDsStrict(context.Background(), []int64{501})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+
+	// Появился новый пользователь — должен сразу находиться, без ожидания 24h.
+	dir.users[501] = model.User{ID: 501, Login: "newbie", Lastname: "Новичков", Firstname: "Олег"}
+	got, err = repo.GetUsersByIDsStrict(context.Background(), []int64{501})
+	if err != nil || len(got) != 1 || got[0].ID != 501 {
+		t.Fatalf("expected newly created user immediately, got=%v err=%v", got, err)
+	}
+}
+
+func TestUserRepository_DirectoryFailureSoftVsStrict(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
+	dir := &fakeDirectoryClient{
+		users: map[int64]model.User{
+			1: {ID: 1, Login: "one", Lastname: "Первый", Firstname: "А"},
+		},
+	}
+	repo := NewUserRepository(dir, 24*time.Hour, 100, clk)
+
+	// Прогреваем кэш для #1.
+	if _, err := repo.GetUsersByIDs(context.Background(), []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Справочник упал.
+	dir.err = errors.New("connection refused")
+
+	// Мягкое чтение: отдаёт кэшированного #1 без ошибки (для #2 данных нет).
+	got, err := repo.GetUsersByIDs(context.Background(), []int64{1, 2})
+	if err != nil {
+		t.Fatalf("soft mode should not fail: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != 1 {
+		t.Fatalf("soft mode got=%+v, want only cached user 1", got)
+	}
+
+	// Строгое чтение: возвращает CodeDirectoryUnavailable (503).
+	_, err = repo.GetUsersByIDsStrict(context.Background(), []int64{1, 2})
+	var appErr *apperr.Error
+	if !errors.As(err, &appErr) || appErr.Code != apperr.CodeDirectoryUnavailable {
+		t.Fatalf("strict mode err=%v, want CodeDirectoryUnavailable", err)
+	}
+
+	// После восстановления справочника #2 нормально загружается (ошибка не закэширована).
+	dir.err = nil
+	dir.users[2] = model.User{ID: 2, Login: "two", Lastname: "Второй", Firstname: "Б"}
+	got, err = repo.GetUsersByIDsStrict(context.Background(), []int64{2})
+	if err != nil || len(got) != 1 || got[0].ID != 2 {
+		t.Fatalf("after recovery got=%v err=%v", got, err)
+	}
+}
+
+func TestUserRepository_TTLZeroDisablesCache(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)}
+	dir := &fakeDirectoryClient{
+		users: map[int64]model.User{1: {ID: 1, Login: "u1"}},
+	}
+	repo := NewUserRepository(dir, 0, 100, clk)
+
+	_, _ = repo.GetUsersByIDs(context.Background(), []int64{1})
+	_, _ = repo.GetUsersByIDs(context.Background(), []int64{1})
+	if len(dir.calls) != 2 {
+		t.Fatalf("expected 2 directory calls when TTL=0, got %d", len(dir.calls))
 	}
 }

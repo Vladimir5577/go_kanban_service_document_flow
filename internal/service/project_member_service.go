@@ -259,7 +259,7 @@ func (s *ProjectMemberService) requireExistingUsers(ctx context.Context, members
 		userIDs = append(userIDs, member.UserID)
 	}
 
-	users, err := s.userRepo.GetUsersByIDs(ctx, userIDs)
+	users, err := s.userRepo.GetUsersByIDsStrict(ctx, userIDs)
 	if err != nil {
 		return err
 	}

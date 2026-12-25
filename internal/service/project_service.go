@@ -71,6 +71,28 @@ func (s *ProjectService) ListProjects(ctx context.Context, f model.ProjectListFi
 	if err != nil {
 		return nil, err
 	}
+	if len(page.Items) > 0 {
+		ownerIDs := make([]int64, 0, len(page.Items))
+		for i := range page.Items {
+			if page.Items[i].OwnerID > 0 {
+				ownerIDs = append(ownerIDs, page.Items[i].OwnerID)
+			}
+		}
+		users, err := s.userRepo.GetUsersByIDs(ctx, ownerIDs)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[int64]model.User, len(users))
+		for _, u := range users {
+			byID[u.ID] = u
+		}
+		for i := range page.Items {
+			if u, ok := byID[page.Items[i].OwnerID]; ok {
+				owner := u
+				page.Items[i].Owner = &owner
+			}
+		}
+	}
 	return dto.MapProjectListResponse(page), nil
 }
 
@@ -216,7 +238,7 @@ func (s *ProjectService) GetProject(ctx context.Context, id int64, includeArchiv
 			memResp.Lastname = u.Lastname
 			memResp.Firstname = u.Firstname
 			memResp.Patronymic = u.Patronymic
-			memResp.AvatarUrl = dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail)
+			memResp.AvatarUrl = u.AvatarThumbnailURL
 			memResp.IsOwner = (u.ID == p.OwnerID)
 		}
 		resp.Members = append(resp.Members, memResp)

@@ -336,7 +336,7 @@ func formatRealtimeAssignee(cfg *config.Config, user model.User) map[string]any 
 	return map[string]any{
 		"id":        user.ID,
 		"name":      name,
-		"avatarUrl": dto.UserAvatarURL(cfg, user.AvatarName, dto.AvatarSizeThumbnail),
+		"avatarUrl": user.AvatarThumbnailURL,
 	}
 }
 

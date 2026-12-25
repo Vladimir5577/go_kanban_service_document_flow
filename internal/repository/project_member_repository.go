@@ -13,6 +13,7 @@ import (
 type ProjectMemberRepositoryInterface interface {
 	GetMembers(ctx context.Context, projectID int64) ([]model.ProjectUser, error)
 	GetProjectMember(ctx context.Context, projectID, userID int64) (*model.ProjectUser, error)
+	GetMemberUserIDs(ctx context.Context, projectID int64, userIDs []int64) ([]int64, error)
 	AddMember(ctx context.Context, projectID int64, member model.ProjectUser) error
 	ReplaceMembers(ctx context.Context, projectID int64, members []model.ProjectUser) error
 	UpdateMemberRole(ctx context.Context, projectID int64, userID int64, role string) error
@@ -69,6 +70,20 @@ func (r *ProjectMemberRepository) GetProjectMember(ctx context.Context, projectI
 	}
 
 	return mapDBProjectMember(dbMember.ID, dbMember.KanbanProjectID, dbMember.UserID, dbMember.Role, dbMember.FolderID, dbMember.Position), nil
+}
+
+func (r *ProjectMemberRepository) GetMemberUserIDs(ctx context.Context, projectID int64, userIDs []int64) ([]int64, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	ids, err := dbgen.New(r.Db).GetProjectMemberUserIDs(ctx, dbgen.GetProjectMemberUserIDsParams{
+		ProjectID: projectID,
+		UserIds:   userIDs,
+	})
+	if err != nil {
+		return nil, NormalizeError(err)
+	}
+	return ids, nil
 }
 
 func (r *ProjectMemberRepository) AddMember(ctx context.Context, projectID int64, member model.ProjectUser) error {

@@ -47,6 +47,7 @@ const (
 	CodeFileNotProvided             ErrorCode = "file_not_provided"
 	CodeFileTooLarge                ErrorCode = "file_too_large"
 	CodeStorageUnavailable          ErrorCode = "storage_unavailable"
+	CodeDirectoryUnavailable        ErrorCode = "directory_unavailable"
 	CodeFilenameTooLong             ErrorCode = "filename_too_long"
 	CodeFolderNameRequired          ErrorCode = "folder_name_required"
 	CodeFolderNameTooLong           ErrorCode = "folder_name_too_long"

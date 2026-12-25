@@ -54,6 +54,7 @@ type ProjectListItem struct {
 	MembersCount int64
 	BoardsCount  int64
 	TasksCount   int64
+	OwnerID      int64
 	Owner        *User
 }
 

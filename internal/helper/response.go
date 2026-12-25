@@ -147,6 +147,8 @@ func statusForErrorCode(code apperr.ErrorCode) int {
 		return http.StatusInternalServerError
 	case apperr.CodeStorageUnavailable:
 		return http.StatusBadGateway
+	case apperr.CodeDirectoryUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

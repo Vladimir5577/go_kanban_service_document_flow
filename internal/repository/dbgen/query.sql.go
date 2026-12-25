@@ -1876,46 +1876,38 @@ func (q *Queries) GetProject(ctx context.Context, id int64) (KanbanProject, erro
 	return i, err
 }
 
-const getProjectAssignee = `-- name: GetProjectAssignee :one
-SELECT u.id, u.login, u.lastname, u.firstname, u.patronymic, u.avatar_name,
-       (pu.user_id IS NOT NULL)::bool AS is_member
-FROM users u
-LEFT JOIN kanban_project_user pu
-       ON pu.kanban_project_id = $1 AND pu.user_id = u.id
-WHERE u.id = $2
+const getProjectMemberUserIDs = `-- name: GetProjectMemberUserIDs :many
+SELECT user_id
+FROM kanban_project_user
+WHERE kanban_project_id = $1
+  AND user_id = ANY($2::bigint[])
 `
 
-type GetProjectAssigneeParams struct {
-	ProjectID int64 `json:"project_id"`
-	UserID    int64 `json:"user_id"`
+type GetProjectMemberUserIDsParams struct {
+	ProjectID int64   `json:"project_id"`
+	UserIds   []int64 `json:"user_ids"`
 }
 
-type GetProjectAssigneeRow struct {
-	ID         int64       `json:"id"`
-	Login      string      `json:"login"`
-	Lastname   string      `json:"lastname"`
-	Firstname  string      `json:"firstname"`
-	Patronymic pgtype.Text `json:"patronymic"`
-	AvatarName pgtype.Text `json:"avatar_name"`
-	IsMember   bool        `json:"is_member"`
-}
-
-// Кандидат в исполнители вместе с членством в проекте — одним запросом вместо
-// GetUsersByIDs + GetProject + GetProjectMember. Владельца в kanban_project_user
-// может не быть: его отличает вызывающий по owner_id из контекста карточки.
-func (q *Queries) GetProjectAssignee(ctx context.Context, arg GetProjectAssigneeParams) (GetProjectAssigneeRow, error) {
-	row := q.db.QueryRow(ctx, getProjectAssignee, arg.ProjectID, arg.UserID)
-	var i GetProjectAssigneeRow
-	err := row.Scan(
-		&i.ID,
-		&i.Login,
-		&i.Lastname,
-		&i.Firstname,
-		&i.Patronymic,
-		&i.AvatarName,
-		&i.IsMember,
-	)
-	return i, err
+// Возвращает подмножество user_ids, состоящих в проекте (владельца в таблице
+// может не быть — его проверяет вызывающий по owner_id).
+func (q *Queries) GetProjectMemberUserIDs(ctx context.Context, arg GetProjectMemberUserIDsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, getProjectMemberUserIDs, arg.ProjectID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var user_id int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getProjectFolders = `-- name: GetProjectFolders :many
@@ -2211,12 +2203,8 @@ SELECT
     j.entity_link,
     j.payload,
     j.created_at,
-    (j.entity_type = 'card' AND j.card_id IS NOT NULL AND j.entity_id <> j.card_id) AS is_child,
-    u.lastname,
-    u.firstname,
-    u.patronymic
+    (j.entity_type = 'card' AND j.card_id IS NOT NULL AND j.entity_id <> j.card_id) AS is_child
 FROM kanban_project_history j
-LEFT JOIN users u ON u.id = j.user_id
 WHERE j.project_id = $1
   AND ($2::bigint = 0 OR j.card_id = $2)
   AND ($3::bigint = 0 OR j.user_id = $3)
@@ -2246,9 +2234,6 @@ type ListProjectHistoryRow struct {
 	Payload     []byte             `json:"payload"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	IsChild     pgtype.Bool        `json:"is_child"`
-	Lastname    pgtype.Text        `json:"lastname"`
-	Firstname   pgtype.Text        `json:"firstname"`
-	Patronymic  pgtype.Text        `json:"patronymic"`
 }
 
 func (q *Queries) ListProjectHistory(ctx context.Context, arg ListProjectHistoryParams) ([]ListProjectHistoryRow, error) {
@@ -2278,9 +2263,6 @@ func (q *Queries) ListProjectHistory(ctx context.Context, arg ListProjectHistory
 			&i.Payload,
 			&i.CreatedAt,
 			&i.IsChild,
-			&i.Lastname,
-			&i.Firstname,
-			&i.Patronymic,
 		); err != nil {
 			return nil, err
 		}
@@ -2292,9 +2274,7 @@ func (q *Queries) ListProjectHistory(ctx context.Context, arg ListProjectHistory
 	return items, nil
 }
 
-const listTaskCollaborants = `-- name: ListTaskCollaborants :many
-
-
+const listTaskCollaborantIDs = `-- name: ListTaskCollaborantIDs :many
 WITH visible AS (
     SELECT p.id, p.owner_id
     FROM (
@@ -2311,75 +2291,26 @@ ids AS (
     FROM kanban_project_user pu
     INNER JOIN visible ON visible.id = pu.kanban_project_id
 )
-SELECT COUNT(*) OVER ()::bigint AS total_count,
-       u.id, u.login, u.lastname, u.firstname, u.patronymic, u.avatar_name
+SELECT user_id
 FROM ids
-INNER JOIN users u ON u.id = ids.user_id
-WHERE u.deleted_at IS NULL
-  AND u.id <> $1
-  AND (
-      $2::text = ''
-      OR u.lastname ILIKE '%' || $2 || '%' ESCAPE '\'
-      OR u.firstname ILIKE '%' || $2 || '%' ESCAPE '\'
-      OR u.login ILIKE '%' || $2 || '%' ESCAPE '\'
-      OR COALESCE(u.patronymic, '') ILIKE '%' || $2 || '%' ESCAPE '\'
-  )
-ORDER BY u.lastname ASC, u.firstname ASC, u.id ASC
-LIMIT $4
-OFFSET $3
+WHERE user_id <> $1
+ORDER BY user_id ASC
 `
 
-type ListTaskCollaborantsParams struct {
-	ViewerID   int64  `json:"viewer_id"`
-	NameQuery  string `json:"name_query"`
-	PageOffset int32  `json:"page_offset"`
-	PageLimit  int32  `json:"page_limit"`
-}
-
-type ListTaskCollaborantsRow struct {
-	TotalCount int64       `json:"total_count"`
-	ID         int64       `json:"id"`
-	Login      string      `json:"login"`
-	Lastname   string      `json:"lastname"`
-	Firstname  string      `json:"firstname"`
-	Patronymic pgtype.Text `json:"patronymic"`
-	AvatarName pgtype.Text `json:"avatar_name"`
-}
-
-// Список задач (ListTasks) собирается динамически в card_repository.go:
-// фильтров полтора десятка, и статический запрос с `$n = ” OR ...` не давал
-// планировщику взять индекс ни по одному из них.
-// ==============================
-// TASK COLLABORANTS
-// ==============================
-// Проекты смотрящего — UNION, а не OR: с OR планировщик считает доступной
-// половину проектов и читает весь kanban_project_user вместо участников своих.
-func (q *Queries) ListTaskCollaborants(ctx context.Context, arg ListTaskCollaborantsParams) ([]ListTaskCollaborantsRow, error) {
-	rows, err := q.db.Query(ctx, listTaskCollaborants,
-		arg.ViewerID,
-		arg.NameQuery,
-		arg.PageOffset,
-		arg.PageLimit,
-	)
+// Уникальные user_id всех участников и владельцев видимых пользователю активных проектов.
+func (q *Queries) ListTaskCollaborantIDs(ctx context.Context, viewerID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listTaskCollaborantIDs, viewerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTaskCollaborantsRow{}
+	items := []int64{}
 	for rows.Next() {
-		var i ListTaskCollaborantsRow
-		if err := rows.Scan(
-			&i.TotalCount,
-			&i.ID,
-			&i.Login,
-			&i.Lastname,
-			&i.Firstname,
-			&i.Patronymic,
-			&i.AvatarName,
-		); err != nil {
+		var user_id int64
+		if err := rows.Scan(&user_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

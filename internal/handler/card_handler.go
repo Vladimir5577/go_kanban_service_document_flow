@@ -129,7 +129,7 @@ func (h *CardHandler) ListTaskCollaborants() http.HandlerFunc {
 			pageSize = 100
 		}
 		res, err := h.service.ListTaskCollaborants(r.Context(), repository.TaskCollaborantsParams{
-			NameQuery: likeQuery(q.Get("search")),
+			NameQuery: strings.TrimSpace(q.Get("search")),
 			Limit:     int32(pageSize),
 			Offset:    pageOffset(page, pageSize),
 		})

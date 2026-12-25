@@ -210,6 +210,6 @@ func mapArchivedByUser(cfg *config.Config, user *model.User) *CardAssigneeRespon
 	return &CardAssigneeResponse{
 		ID:        user.ID,
 		Name:      name,
-		AvatarUrl: UserAvatarURL(cfg, user.AvatarName, AvatarSizeThumbnail),
+		AvatarUrl: user.AvatarThumbnailURL,
 	}
 }

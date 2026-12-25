@@ -8,7 +8,7 @@ type UserResponse struct {
 	Lastname   string  `json:"lastname"`
 	Firstname  string  `json:"firstname"`
 	Patronymic *string `json:"patronymic,omitempty"`
-	AvatarName *string `json:"avatarName,omitempty"`
+	AvatarUrl  *string `json:"avatarUrl,omitempty"`
 }
 
 func MapUserResponse(u *model.User) *UserResponse {
@@ -21,7 +21,7 @@ func MapUserResponse(u *model.User) *UserResponse {
 		Lastname:   u.Lastname,
 		Firstname:  u.Firstname,
 		Patronymic: u.Patronymic,
-		AvatarName: u.AvatarName,
+		AvatarUrl:  u.AvatarThumbnailURL,
 	}
 }
 

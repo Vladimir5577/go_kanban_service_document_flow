@@ -273,7 +273,7 @@ func (s *BoardService) GetBoard(ctx context.Context, projectID int64, boardID in
 					cardResp.Assignees = append(cardResp.Assignees, &dto.CardAssigneeResponse{
 						ID:        u.ID,
 						Name:      name,
-						AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+						AvatarUrl: u.AvatarThumbnailURL,
 					})
 				}
 			}
@@ -285,7 +285,7 @@ func (s *BoardService) GetBoard(ctx context.Context, projectID int64, boardID in
 						ID:        u.ID,
 						Firstname: u.Firstname,
 						Lastname:  u.Lastname,
-						AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+						AvatarUrl: u.AvatarThumbnailURL,
 					}
 				}
 			}
@@ -295,7 +295,7 @@ func (s *BoardService) GetBoard(ctx context.Context, projectID int64, boardID in
 						ID:        u.ID,
 						Firstname: u.Firstname,
 						Lastname:  u.Lastname,
-						AvatarUrl: dto.UserAvatarURL(s.cfg, u.AvatarName, dto.AvatarSizeThumbnail),
+						AvatarUrl: u.AvatarThumbnailURL,
 					}
 				}
 			}
@@ -487,6 +487,14 @@ func (s *BoardService) GetBoardArchive(ctx context.Context, projectID int64, boa
 	for _, uids := range byCard {
 		userIDs = append(userIDs, uids...)
 	}
+	for i := range archive.Cards {
+		if archive.Cards[i].ArchivedByID != nil {
+			userIDs = append(userIDs, *archive.Cards[i].ArchivedByID)
+		}
+		if archive.Cards[i].CompletedByID != nil {
+			userIDs = append(userIDs, *archive.Cards[i].CompletedByID)
+		}
+	}
 	users, err := s.userRepo.GetUsersByIDs(ctx, userIDs)
 	if err != nil {
 		return nil, err
@@ -499,6 +507,24 @@ func (s *BoardService) GetBoardArchive(ctx context.Context, projectID int64, boa
 		for _, uid := range byCard[archive.Cards[i].ID] {
 			if u, ok := byUser[uid]; ok {
 				archive.Cards[i].Assignees = append(archive.Cards[i].Assignees, u)
+			}
+		}
+		if archive.Cards[i].ArchivedByID != nil {
+			id := *archive.Cards[i].ArchivedByID
+			if u, ok := byUser[id]; ok {
+				cp := u
+				archive.Cards[i].ArchivedBy = &cp
+			} else {
+				archive.Cards[i].ArchivedBy = &model.User{ID: id}
+			}
+		}
+		if archive.Cards[i].CompletedByID != nil {
+			id := *archive.Cards[i].CompletedByID
+			if u, ok := byUser[id]; ok {
+				cp := u
+				archive.Cards[i].CompletedBy = &cp
+			} else {
+				archive.Cards[i].CompletedBy = &model.User{ID: id}
 			}
 		}
 	}
