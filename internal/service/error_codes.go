@@ -16,3 +16,7 @@ func withNotFoundCode(err error, code apperr.ErrorCode) error {
 func accessDenied() error {
 	return apperr.New(apperr.CodeAccessDenied, "access denied")
 }
+
+func cardArchived() error {
+	return apperr.New(apperr.CodeCardArchived, "card is archived")
+}

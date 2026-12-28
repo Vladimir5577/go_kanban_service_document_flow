@@ -63,7 +63,7 @@ func (s *AttachmentService) GetAttachment(ctx context.Context, cardID, id int64,
 }
 
 func (s *AttachmentService) CreateAttachment(ctx context.Context, cardID int64, req dto.CreateAttachmentRequest) (*model.Attachment, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleEditor)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleEditor)
 	if err != nil {
 		return nil, err
 	}
@@ -114,11 +114,8 @@ func (s *AttachmentService) DeleteAttachment(ctx context.Context, attachment *mo
 		return apperr.New(apperr.CodeAttachmentNotFound, "attachment not found")
 	}
 
-	projectID, err := s.permSvc.GetProjectIDByCard(ctx, attachment.CardID)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, attachment.CardID, RoleEditor)
 	if err != nil {
-		return err
-	}
-	if err := s.permSvc.RequireRole(ctx, projectID, RoleEditor); err != nil {
 		return err
 	}
 
@@ -126,7 +123,7 @@ func (s *AttachmentService) DeleteAttachment(ctx context.Context, attachment *mo
 		return err
 	}
 	appendHistory(s.History, ctx, model.HistoryWrite{
-		ProjectID:   projectID,
+		ProjectID:   acc.ProjectID,
 		Action:      "attachment.deleted",
 		EntityType:  "attachment",
 		EntityID:    attachment.ID,

@@ -27,6 +27,7 @@ const (
 	CodeBoardTitleTooLong           ErrorCode = "board_title_too_long"
 	CodeCannotRemoveOwner           ErrorCode = "cannot_remove_owner"
 	CodeCannotRemoveSelf            ErrorCode = "cannot_remove_self"
+	CodeCardArchived                ErrorCode = "card_archived"
 	CodeCardNotFound                ErrorCode = "card_not_found"
 	CodeColumnHasCards              ErrorCode = "column_has_cards"
 	CodeColumnIDAndPositionRequired ErrorCode = "column_id_and_position_required"
@@ -137,6 +138,7 @@ func categoryCode(code ErrorCode) ErrorCode {
 		return CodeForbidden
 	case CodeBoardCardLimitReached,
 		CodeBoardHasCards,
+		CodeCardArchived,
 		CodeColumnHasCards,
 		CodeCommentLimitReached,
 		CodeUndoEmpty,

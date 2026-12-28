@@ -101,6 +101,7 @@ func statusForErrorCode(code apperr.ErrorCode) int {
 	case apperr.CodeConflict,
 		apperr.CodeBoardCardLimitReached,
 		apperr.CodeBoardHasCards,
+		apperr.CodeCardArchived,
 		apperr.CodeColumnHasCards,
 		apperr.CodeCommentLimitReached,
 		apperr.CodeUndoEmpty,

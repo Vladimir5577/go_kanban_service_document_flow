@@ -143,11 +143,14 @@ func (s *CommentService) RequireCardComment(ctx context.Context, cardID, comment
 	return c, acc, nil
 }
 
-// RequireOwnComment — комментарий карточки, написанный текущим пользователем.
+// RequireOwnComment — комментарий неархивной карточки, написанный текущим пользователем.
 // Права те же, что на сам комментарий: viewer проекта и авторство.
 func (s *CommentService) RequireOwnComment(ctx context.Context, cardID, commentID int64) (*model.Comment, CardAccess, error) {
 	c, acc, err := s.RequireCardComment(ctx, cardID, commentID)
 	if err != nil {
+		return nil, CardAccess{}, err
+	}
+	if err := ensureCardNotArchived(acc); err != nil {
 		return nil, CardAccess{}, err
 	}
 
@@ -182,7 +185,7 @@ func (s *CommentService) PublishCommentChanged(ctx context.Context, cardID, comm
 }
 
 func (s *CommentService) CreateComment(ctx context.Context, cardID int64, req dto.CreateCommentRequest) (*model.Comment, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleViewer)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleViewer)
 	if err != nil {
 		return nil, err
 	}

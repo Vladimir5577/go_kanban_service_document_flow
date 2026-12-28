@@ -136,7 +136,7 @@ func (s *CardService) createChildCard(ctx context.Context, req dto.CreateCardReq
 	// Один запрос вместо GetCard + GetProjectIDByCard + RequireRole + GetColumn:
 	// отдаёт проект, доску и родительство разом.
 	parentID := *req.ParentID
-	acc, err := s.permSvc.RequireCardRole(ctx, parentID, RoleEditor)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, parentID, RoleEditor)
 	if err != nil {
 		return nil, err
 	}
@@ -688,7 +688,7 @@ func matchesCollaborantQuery(u model.User, lowerQuery string) bool {
 // строка карточки ради старых значений, узкий UPDATE, история. Доску для
 // ссылки истории и realtime приносит контекст, ответ собирается из строки.
 func (s *CardService) UpdateCard(ctx context.Context, id int64, req dto.UpdateCardRequest) (*dto.CardUpdateResponse, error) {
-	acc, err := s.permSvc.RequireCardRole(ctx, id, RoleEditor)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, id, RoleEditor)
 	if err != nil {
 		return nil, err
 	}
@@ -875,6 +875,9 @@ func (s *CardService) DeleteCard(ctx context.Context, id int64) error {
 	if acc.ParentID == nil && !hasRole(acc.Role, RoleAdmin) {
 		return accessDenied()
 	}
+	if acc.ParentID != nil && acc.IsArchived {
+		return cardArchived()
+	}
 
 	if err := s.repo.DeleteCard(ctx, id); err != nil {
 		var pgErr *pgconn.PgError
@@ -920,7 +923,7 @@ const maxCardAssignees = 8
 func (s *CardService) UpdateAssignees(ctx context.Context, id int64, userIDs []int64) ([]*dto.CardAssigneeResponse, error) {
 	userIDs = positiveUniqueUserIDs(userIDs)
 
-	acc, err := s.permSvc.RequireCardRole(ctx, id, RoleEditor)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, id, RoleEditor)
 	if err != nil {
 		return nil, err
 	}
@@ -1032,7 +1035,7 @@ func (s *CardService) UpdateAssignees(ctx context.Context, id int64, userIDs []i
 }
 
 func (s *CardService) MoveCard(ctx context.Context, id int64, columnID *int64, position float64) (*model.CardMove, error) {
-	acc, err := s.permSvc.RequireCardRole(ctx, id, RoleEditor)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, id, RoleEditor)
 	if err != nil {
 		return nil, err
 	}
@@ -1137,12 +1140,9 @@ func (s *CardService) MoveCard(ctx context.Context, id int64, columnID *int64, p
 // Повтор на ту же колонку только дочищает метки: так повтор после сбоя
 // снятия меток не двигает карточку второй раз.
 func (s *CardService) TransferCard(ctx context.Context, id int64, columnID int64) (*model.CardMove, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, id, RoleEditor)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, id, RoleEditor)
 	if err != nil {
 		return nil, err
-	}
-	if acc.IsArchived {
-		return nil, apperr.New(apperr.CodeValidation, "archived card cannot be transferred")
 	}
 	target, err := s.repo.ColumnPrependTarget(ctx, columnID)
 	if err != nil {
@@ -1298,7 +1298,7 @@ func (s *CardService) ArchiveCard(ctx context.Context, id int64) (bool, error) {
 // флаг выполнения и колонку «Готово» приносит контекст с правами, поэтому
 // карточку, колонку и доску отдельно не читаем, а ссылки истории собираем сами.
 func (s *CardService) CompleteCard(ctx context.Context, id int64) (*dto.CardCompletionResponse, error) {
-	acc, err := s.permSvc.RequireCardRole(ctx, id, RoleEditor)
+	acc, err := s.permSvc.RequireActiveCardRole(ctx, id, RoleEditor)
 	if err != nil {
 		return nil, err
 	}

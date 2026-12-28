@@ -136,7 +136,7 @@ func (s *LabelService) DeleteLabel(ctx context.Context, projectID int64, boardID
 func (s *LabelService) ToggleLabel(ctx context.Context, projectID int64, boardID int64, cardID int64, labelID int64) (string, error) {
 	// Права, проект, доска и «не подзадача» — одним уже готовым запросом
 	// контекста карточки, без отдельных чтений доски, карточки и колонки.
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleEditor)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleEditor)
 	if err != nil {
 		return "", err
 	}

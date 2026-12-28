@@ -1075,7 +1075,7 @@ SELECT
     p.deleted_at AS project_deleted_at,
     pu.role AS member_role,
     card.parent_id AS parent_id,
-    card.is_archived,
+    (card.is_archived OR COALESCE(parent.is_archived, FALSE))::bool AS is_archived,
     card.title AS card_title,
     col.id AS column_id,
     card.position,

@@ -121,3 +121,14 @@ func TestCheckContextRole(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureCardNotArchived(t *testing.T) {
+	if err := ensureCardNotArchived(CardAccess{IsArchived: false}); err != nil {
+		t.Fatalf("active card err = %v, want nil", err)
+	}
+	err := ensureCardNotArchived(CardAccess{IsArchived: true})
+	var appErr *apperr.Error
+	if !errors.As(err, &appErr) || appErr.Code != apperr.CodeCardArchived || !errors.Is(err, apperr.ErrConflict) {
+		t.Fatalf("archived card err = %v, want %s (conflict)", err, apperr.CodeCardArchived)
+	}
+}

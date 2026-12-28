@@ -251,6 +251,39 @@ func (s *PermissionService) RequireRootCardRole(ctx context.Context, cardID int6
 	return acc, nil
 }
 
+// ensureCardNotArchived запрещает мутацию архивной задачи и её подзадач.
+func ensureCardNotArchived(acc CardAccess) error {
+	if acc.IsArchived {
+		return cardArchived()
+	}
+	return nil
+}
+
+// RequireActiveCardRole — то же, что RequireCardRole, но отклоняет архивную
+// карточку (и её подзадачи).
+func (s *PermissionService) RequireActiveCardRole(ctx context.Context, cardID int64, minRole Role) (CardAccess, error) {
+	acc, err := s.RequireCardRole(ctx, cardID, minRole)
+	if err != nil {
+		return CardAccess{}, err
+	}
+	if err := ensureCardNotArchived(acc); err != nil {
+		return CardAccess{}, err
+	}
+	return acc, nil
+}
+
+// RequireActiveRootCardRole — корневая неархивная карточка с нужной ролью.
+func (s *PermissionService) RequireActiveRootCardRole(ctx context.Context, cardID int64, minRole Role) (CardAccess, error) {
+	acc, err := s.RequireRootCardRole(ctx, cardID, minRole)
+	if err != nil {
+		return CardAccess{}, err
+	}
+	if err := ensureCardNotArchived(acc); err != nil {
+		return CardAccess{}, err
+	}
+	return acc, nil
+}
+
 func (s *PermissionService) GetProjectIDByBoard(ctx context.Context, boardID int64) (int64, error) {
 	queries := dbgen.New(s.db)
 	b, err := queries.GetBoard(ctx, boardID)

@@ -49,7 +49,7 @@ func NewTimeService(repo repository.CardRepositoryInterface, permSvc *Permission
 }
 
 func (s *TimeService) SetEstimate(ctx context.Context, cardID int64, req dto.SetEstimateRequest) (*dto.EstimateResponse, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleViewer)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleViewer)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (s *TimeService) SetEstimate(ctx context.Context, cardID int64, req dto.Set
 }
 
 func (s *TimeService) CreateEntry(ctx context.Context, cardID int64, req dto.CreateTimeEntryRequest) (*dto.TimeEntryResponse, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleViewer)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleViewer)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *TimeService) CreateEntry(ctx context.Context, cardID int64, req dto.Cre
 }
 
 func (s *TimeService) DeleteEntry(ctx context.Context, cardID, entryID int64) (*dto.DeleteTimeEntryResponse, error) {
-	acc, err := s.permSvc.RequireRootCardRole(ctx, cardID, RoleViewer)
+	acc, err := s.permSvc.RequireActiveRootCardRole(ctx, cardID, RoleViewer)
 	if err != nil {
 		return nil, err
 	}
