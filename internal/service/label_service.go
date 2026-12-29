@@ -64,7 +64,7 @@ func NewLabelService(
 }
 
 func (s *LabelService) GetLabels(ctx context.Context, projectID int64, boardID int64) ([]model.Label, error) {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return nil, err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleViewer); err != nil {
@@ -74,7 +74,7 @@ func (s *LabelService) GetLabels(ctx context.Context, projectID int64, boardID i
 }
 
 func (s *LabelService) CreateLabel(ctx context.Context, projectID int64, boardID int64, req dto.CreateLabelRequest) (*model.Label, error) {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return nil, err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleEditor); err != nil {
@@ -105,7 +105,7 @@ func (s *LabelService) CreateLabel(ctx context.Context, projectID int64, boardID
 }
 
 func (s *LabelService) DeleteLabel(ctx context.Context, projectID int64, boardID int64, labelID int64) error {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleAdmin); err != nil {
@@ -188,17 +188,6 @@ func (s *LabelService) publishLabelsPatch(ctx context.Context, boardID, cardID i
 		patch["id"] = cardID
 		return s.realtimePublisher.PublishCardUpdated(ctx, boardID, patch, realtimeSenderID(ctx))
 	})
-}
-
-func (s *LabelService) resolveBoard(ctx context.Context, projectID int64, boardID int64) (*model.Board, error) {
-	board, err := s.boardRepo.GetBoard(ctx, boardID)
-	if err != nil {
-		return nil, withNotFoundCode(mapNoRowsToNotFound(err), apperr.CodeBoardNotFound)
-	}
-	if board.KanbanProjectID != projectID {
-		return nil, apperr.New(apperr.CodeBoardNotFound, "board not found")
-	}
-	return board, nil
 }
 
 func (s *LabelService) getLabelInBoard(ctx context.Context, boardID int64, labelID int64) (*model.Label, error) {
