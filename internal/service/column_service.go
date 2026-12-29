@@ -59,7 +59,7 @@ func NewColumnService(repo repository.ColumnRepositoryInterface, permSvc *Permis
 }
 
 func (s *ColumnService) CreateColumn(ctx context.Context, projectID int64, boardID int64, req dto.CreateColumnRequest) (*model.Column, error) {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return nil, err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleAdmin); err != nil {
@@ -99,7 +99,7 @@ func (s *ColumnService) CreateColumn(ctx context.Context, projectID int64, board
 }
 
 func (s *ColumnService) UpdateColumn(ctx context.Context, projectID int64, boardID int64, columnID int64, req dto.UpdateColumnRequest) (*model.Column, []model.Column, error) {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return nil, nil, err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleEditor); err != nil {
@@ -193,7 +193,7 @@ func (s *ColumnService) UpdateColumn(ctx context.Context, projectID int64, board
 }
 
 func (s *ColumnService) DeleteColumn(ctx context.Context, projectID int64, boardID int64, columnID int64) error {
-	if _, err := s.resolveBoard(ctx, projectID, boardID); err != nil {
+	if _, err := resolveBoard(ctx, s.boardRepo, projectID, boardID); err != nil {
 		return err
 	}
 	if err := s.permSvc.RequireRole(ctx, projectID, RoleAdmin); err != nil {
@@ -229,17 +229,6 @@ func (s *ColumnService) DeleteColumn(ctx context.Context, projectID int64, board
 		EntityLink:  historyBoardPath(projectID, boardID),
 	})
 	return nil
-}
-
-func (s *ColumnService) resolveBoard(ctx context.Context, projectID int64, boardID int64) (*model.Board, error) {
-	board, err := s.boardRepo.GetBoard(ctx, boardID)
-	if err != nil {
-		return nil, withNotFoundCode(mapNoRowsToNotFound(err), apperr.CodeBoardNotFound)
-	}
-	if board.KanbanProjectID != projectID {
-		return nil, apperr.New(apperr.CodeBoardNotFound, "board not found")
-	}
-	return board, nil
 }
 
 func (s *ColumnService) getColumnInBoard(ctx context.Context, boardID int64, columnID int64) (*model.Column, error) {

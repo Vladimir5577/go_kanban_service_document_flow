@@ -126,7 +126,7 @@ func (s *BoardService) CreateBoard(ctx context.Context, projectID int64, req dto
 }
 
 func (s *BoardService) GetBoard(ctx context.Context, projectID int64, boardID int64) (*dto.BoardResponse, error) {
-	b, err := s.resolveBoard(ctx, projectID, boardID)
+	b, err := resolveBoard(ctx, s.repo, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +322,7 @@ func (s *BoardService) GetBoard(ctx context.Context, projectID int64, boardID in
 }
 
 func (s *BoardService) UpdateBoard(ctx context.Context, projectID int64, boardID int64, req dto.UpdateBoardRequest) (*model.Board, error) {
-	b, err := s.resolveBoard(ctx, projectID, boardID)
+	b, err := resolveBoard(ctx, s.repo, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (s *BoardService) UpdateBoard(ctx context.Context, projectID int64, boardID
 }
 
 func (s *BoardService) DeleteBoard(ctx context.Context, projectID int64, boardID int64) (*dto.DeleteBoardResponse, error) {
-	b, err := s.resolveBoard(ctx, projectID, boardID)
+	b, err := resolveBoard(ctx, s.repo, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (s *BoardService) DeleteBoard(ctx context.Context, projectID int64, boardID
 }
 
 func (s *BoardService) GetBoardArchive(ctx context.Context, projectID int64, boardID int64, filters model.BoardArchiveFilters) (*dto.BoardArchiveResponse, error) {
-	b, err := s.resolveBoard(ctx, projectID, boardID)
+	b, err := resolveBoard(ctx, s.repo, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -532,8 +532,8 @@ func (s *BoardService) GetBoardArchive(ctx context.Context, projectID int64, boa
 	return dto.MapBoardArchiveResponse(s.cfg, archive), nil
 }
 
-func (s *BoardService) resolveBoard(ctx context.Context, projectID int64, boardID int64) (*model.Board, error) {
-	board, err := s.repo.GetBoard(ctx, boardID)
+func resolveBoard(ctx context.Context, repo repository.BoardRepositoryInterface, projectID, boardID int64) (*model.Board, error) {
+	board, err := repo.GetBoard(ctx, boardID)
 	if err != nil {
 		return nil, withNotFoundCode(mapNoRowsToNotFound(err), apperr.CodeBoardNotFound)
 	}
